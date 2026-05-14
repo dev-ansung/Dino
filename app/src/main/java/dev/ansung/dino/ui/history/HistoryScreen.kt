@@ -41,23 +41,26 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
     val fossilItems by viewModel.fossilItems.collectAsState()
-    var selectedItem by remember { mutableStateOf<FossilItem?>(null) }
+    var selectedFossilId by remember { mutableStateOf<Long?>(null) }
 
-    val currentSelected = selectedItem
-    if (currentSelected != null && fossilItems.none { it.fossil.id == currentSelected.fossil.id }) {
-        selectedItem = null
+    // Always derive the live item from the current flow state so streaming updates are reflected
+    val selectedItem = selectedFossilId?.let { id -> fossilItems.find { it.fossil.id == id } }
+
+    // Pop back if the selected item was deleted
+    if (selectedFossilId != null && selectedItem == null) {
+        selectedFossilId = null
     }
 
     if (selectedItem != null) {
         FossilDetailScreen(
-            item = selectedItem!!,
-            onBack = { selectedItem = null },
-            onDelete = { viewModel.deleteFossil(selectedItem!!); selectedItem = null }
+            item = selectedItem,
+            onBack = { selectedFossilId = null },
+            onDelete = { viewModel.deleteFossil(selectedItem); selectedFossilId = null }
         )
     } else {
         FossilListScreen(
             items = fossilItems,
-            onItemClick = { selectedItem = it },
+            onItemClick = { selectedFossilId = it.fossil.id },
             onDelete = { viewModel.deleteFossil(it) }
         )
     }

@@ -2,10 +2,9 @@ package dev.ansung.dino.worker
 
 import android.content.Context
 import android.graphics.BitmapFactory
-import androidx.room.Room
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import dev.ansung.dino.data.local.AppDatabase
+import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
@@ -20,7 +19,7 @@ class ProcessingWorker(
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId == -1L) return Result.failure()
 
-        val db = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "dino_database").build()
+        val db = (applicationContext as DinoApplication).database
         val taskDao = db.taskDao()
         val fossilDao = db.fossilDao()
         val expertDao = db.expertDao()
