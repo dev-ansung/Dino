@@ -1,0 +1,51 @@
+package dev.ansung.dino.ui.main
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import dev.ansung.dino.DinoApplication
+import dev.ansung.dino.data.local.entities.ExpertEntity
+import dev.ansung.dino.data.local.entities.TaskEntity
+import dev.ansung.dino.data.local.entities.TaskStatus
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val database = (application as DinoApplication).database
+    private val expertDao = database.expertDao()
+    private val taskDao = database.taskDao()
+
+    val experts: StateFlow<List<ExpertEntity>> = expertDao.getAllExperts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _selectedExpertId = MutableStateFlow<Long?>(null)
+    val selectedExpertId: StateFlow<Long?> = _selectedExpertId.asStateFlow()
+
+    private val _isCameraEnabled = MutableStateFlow(true)
+    val isCameraEnabled: StateFlow<Boolean> = _isCameraEnabled.asStateFlow()
+
+    fun selectExpert(expertId: Long) {
+        _selectedExpertId.value = expertId
+    }
+
+    fun toggleCamera(enabled: Boolean) {
+        _isCameraEnabled.value = enabled
+    }
+
+    fun captureImage(imagePath: String) {
+        val expertId = _selectedExpertId.value ?: return
+        viewModelScope.launch {
+            val task = TaskEntity(
+                expertId = expertId,
+                imagePath = imagePath,
+                status = TaskStatus.PENDING
+            )
+            taskDao.insertTask(task)
+            // TODO: Trigger WorkManager
+        }
+    }
+}
