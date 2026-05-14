@@ -3,10 +3,16 @@ package dev.ansung.dino.ui.main
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkManager
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.ExpertEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
+import dev.ansung.dino.worker.ProcessingWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +24,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = (application as DinoApplication).database
     private val expertDao = database.expertDao()
     private val taskDao = database.taskDao()
+    private val workManager = WorkManager.getInstance(application)
 
     val experts: StateFlow<List<ExpertEntity>> = expertDao.getAllExperts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -44,8 +51,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 imagePath = imagePath,
                 status = TaskStatus.PENDING
             )
-            taskDao.insertTask(task)
-            // TODO: Trigger WorkManager
+            val taskId = taskDao.insertTask(task)
+            enqueueProcessing(taskId)
         }
+    }
+
+    private fun enqueueProcessing(taskId: Long) {
+        val inputData = Data.Builder()
+            .putLong(ProcessingWorker.KEY_TASK_ID, taskId)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<ProcessingWorker>()
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setInputData(inputData)
+            .build()
+
+        workManager.enqueueUniqueWork(
+            "processing_task_$taskId",
+            ExistingWorkPolicy.KEEP,
+            request
+        )
     }
 }

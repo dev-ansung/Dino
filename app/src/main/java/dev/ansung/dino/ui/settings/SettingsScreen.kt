@@ -1,15 +1,232 @@
 package dev.ansung.dino.ui.settings
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.ansung.dino.data.local.entities.ExpertEntity
+import dev.ansung.dino.engine.EngineStatus
 
 @Composable
-fun SettingsScreen() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = "Settings Screen (Experts & Status)")
+fun SettingsScreen(viewModel: SettingsViewModel = viewModel()) {
+    val experts by viewModel.experts.collectAsStateWithLifecycle()
+    val engineStatus by viewModel.engineStatus.collectAsStateWithLifecycle()
+    val isDownloading by viewModel.isDownloading.collectAsStateWithLifecycle()
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingExpert by remember { mutableStateOf<ExpertEntity?>(null) }
+
+    LaunchedEffect(Unit) { viewModel.checkEngineStatus() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            DinoStatusCard(
+                status = engineStatus,
+                isDownloading = isDownloading,
+                onRefresh = { viewModel.checkEngineStatus() },
+                onDownload = { viewModel.downloadModel() }
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Experts", style = MaterialTheme.typography.titleMedium)
+                FilledTonalIconButton(onClick = { showAddDialog = true }) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Expert")
+                }
+            }
+        }
+
+        if (experts.isEmpty()) {
+            item {
+                Text(
+                    "No experts yet. Add one to get started.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(experts, key = { it.id }) { expert ->
+                ExpertCard(
+                    expert = expert,
+                    onEdit = { editingExpert = expert },
+                    onDelete = { viewModel.deleteExpert(expert) }
+                )
+            }
+        }
     }
+
+    if (showAddDialog) {
+        ExpertDialog(
+            title = "Add Expert",
+            onDismiss = { showAddDialog = false },
+            onConfirm = { name, prompt ->
+                viewModel.addExpert(name, prompt)
+                showAddDialog = false
+            }
+        )
+    }
+
+    editingExpert?.let { expert ->
+        ExpertDialog(
+            title = "Edit Expert",
+            initialName = expert.name,
+            initialPrompt = expert.systemPrompt,
+            onDismiss = { editingExpert = null },
+            onConfirm = { name, prompt ->
+                viewModel.updateExpert(expert.copy(name = name, systemPrompt = prompt))
+                editingExpert = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun DinoStatusCard(
+    status: EngineStatus?,
+    isDownloading: Boolean,
+    onRefresh: () -> Unit,
+    onDownload: () -> Unit
+) {
+    val (statusText, statusColor) = when {
+        isDownloading -> "Downloading model..." to MaterialTheme.colorScheme.secondary
+        status == EngineStatus.AVAILABLE -> "Gemini Nano ready" to MaterialTheme.colorScheme.primary
+        status == EngineStatus.DOWNLOADING -> "Downloading..." to MaterialTheme.colorScheme.secondary
+        status == EngineStatus.DOWNLOADABLE -> "Model available to download" to MaterialTheme.colorScheme.tertiary
+        status == EngineStatus.UNAVAILABLE -> "Incompatible device" to MaterialTheme.colorScheme.error
+        else -> "Checking status..." to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Dino Engine Status", style = MaterialTheme.typography.titleSmall)
+            Text(statusText, style = MaterialTheme.typography.bodyMedium, color = statusColor)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onRefresh, enabled = !isDownloading) {
+                    Text("Refresh")
+                }
+                if (status == EngineStatus.DOWNLOADABLE) {
+                    Button(onClick = onDownload) {
+                        Text("Download Model")
+                    }
+                }
+            }
+
+            if (status == EngineStatus.UNAVAILABLE) {
+                Text(
+                    "This device does not support Gemini Nano. A Pixel 9 or newer with AICore is required.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpertCard(
+    expert: ExpertEntity,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(expert.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Row {
+                    TextButton(onClick = onEdit) { Text("Edit") }
+                    IconButton(onClick = { showDeleteDialog = true }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            Text(
+                expert.systemPrompt,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2
+            )
+        }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete Expert") },
+            text = { Text("Are you sure you want to delete \"${expert.name}\"?") },
+            confirmButton = {
+                TextButton(onClick = { onDelete(); showDeleteDialog = false }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExpertDialog(
+    title: String,
+    initialName: String = "",
+    initialPrompt: String = "",
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, prompt: String) -> Unit
+) {
+    var name by remember { mutableStateOf(initialName) }
+    var prompt by remember { mutableStateOf(initialPrompt) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = prompt,
+                    onValueChange = { prompt = it },
+                    label = { Text("System Prompt") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(name.trim(), prompt.trim()) }, enabled = name.isNotBlank() && prompt.isNotBlank()) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }

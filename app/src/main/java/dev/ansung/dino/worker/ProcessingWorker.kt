@@ -1,0 +1,60 @@
+package dev.ansung.dino.worker
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import androidx.room.Room
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import dev.ansung.dino.data.local.AppDatabase
+import dev.ansung.dino.data.local.entities.FossilEntity
+import dev.ansung.dino.data.local.entities.TaskStatus
+import dev.ansung.dino.engine.NanoEngineImpl
+import java.io.File
+
+class ProcessingWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val taskId = inputData.getLong(KEY_TASK_ID, -1L)
+        if (taskId == -1L) return Result.failure()
+
+        val db = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "dino_database")
+            .build()
+        val taskDao = db.taskDao()
+        val fossilDao = db.fossilDao()
+        val expertDao = db.expertDao()
+
+        val task = taskDao.getTaskById(taskId) ?: return Result.failure()
+        val expert = expertDao.getExpertById(task.expertId) ?: return Result.failure()
+
+        taskDao.updateTaskStatus(taskId, TaskStatus.PROCESSING)
+
+        return try {
+            val bitmap = BitmapFactory.decodeFile(task.imagePath)
+                ?: return run {
+                    taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
+                    Result.failure()
+                }
+
+            val engine = NanoEngineImpl()
+            val response = engine.analyze(bitmap, expert.systemPrompt)
+
+            fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = response))
+            taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
+
+            // Clean up cache image
+            File(task.imagePath).delete()
+
+            Result.success()
+        } catch (e: Exception) {
+            taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
+            Result.failure()
+        }
+    }
+
+    companion object {
+        const val KEY_TASK_ID = "task_id"
+    }
+}
