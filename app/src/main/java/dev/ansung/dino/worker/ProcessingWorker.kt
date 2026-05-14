@@ -51,11 +51,17 @@ class ProcessingWorker(
             val engine = NanoEngineImpl()
             val response = engine.analyze(bitmap, expert.systemPrompt)
 
+            // Move image from cache to permanent storage so History can display it
+            val permanentFile = File(applicationContext.filesDir, "fossil_${taskId}.jpg")
+            File(task.imagePath).copyTo(permanentFile, overwrite = true)
+            File(task.imagePath).delete()
+            taskDao.updateTask(task.copy(imagePath = permanentFile.absolutePath))
+            DinoLog.i(TAG, "Image moved to ${permanentFile.absolutePath}")
+
             fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = response))
             taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
             DinoLog.i(TAG, "Task $taskId completed")
 
-            File(task.imagePath).delete()
             Result.success()
         } catch (e: Exception) {
             val msg = "[Error] ${e.javaClass.simpleName}: ${e.message}"
