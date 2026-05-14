@@ -30,6 +30,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import dev.ansung.dino.data.local.entities.TaskStatus
+import dev.jeziellago.compose.markdowntext.MarkdownText
 import coil3.request.ImageRequest
 import dev.ansung.dino.util.saveImageToGallery
 import dev.ansung.dino.util.shareImage
@@ -113,7 +115,13 @@ private fun FossilCard(item: FossilItem, onClick: () -> Unit, onDelete: () -> Un
             FossilThumbnail(path = item.task?.imagePath)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(dateStr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(item.fossil.responseContent, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                // Always plain text in list — markdown in a clipped 3-line preview is unreadable
+                Text(
+                    item.fossil.responseContent.replace(Regex("^#+\\s+", RegexOption.MULTILINE), "").trim(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             IconButton(onClick = { showDeleteDialog = true }) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
@@ -224,8 +232,20 @@ private fun FossilDetailScreen(item: FossilItem, onBack: () -> Unit, onDelete: (
 
             Text(dateStr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+            val isComplete = item.task?.status == TaskStatus.COMPLETED
             Card(modifier = Modifier.fillMaxWidth()) {
-                Text(item.fossil.responseContent, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+                if (isComplete) {
+                    MarkdownText(
+                        markdown = item.fossil.responseContent,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                } else {
+                    Text(
+                        item.fossil.responseContent,
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
             }
         }
     }
