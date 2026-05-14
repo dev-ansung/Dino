@@ -41,7 +41,9 @@ class ProcessingWorker(
 
         return try {
             val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
-                DinoLog.e(TAG, "Failed to decode image: ${task.imagePath}")
+                val msg = "[Error] Failed to decode image at ${task.imagePath}"
+                DinoLog.e(TAG, msg)
+                fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = msg))
                 taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
                 return Result.failure()
             }
@@ -56,7 +58,9 @@ class ProcessingWorker(
             File(task.imagePath).delete()
             Result.success()
         } catch (e: Exception) {
+            val msg = "[Error] ${e.javaClass.simpleName}: ${e.message}"
             DinoLog.e(TAG, "Task $taskId failed: ${e.message}")
+            fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = msg))
             taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
             Result.failure()
         }

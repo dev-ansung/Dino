@@ -7,7 +7,6 @@ import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.ModelPreference
 import com.google.mlkit.genai.prompt.ModelReleaseStage
-import com.google.mlkit.genai.prompt.PromptPrefix
 import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import com.google.mlkit.genai.prompt.generationConfig
@@ -53,12 +52,9 @@ class NanoEngineImpl : DinoEngine {
     override suspend fun analyze(bitmap: Bitmap, systemPrompt: String): String {
         DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}")
         val imageForModel = bitmap.copy(bitmap.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
-        val request = generateContentRequest(
-            ImagePart(imageForModel),
-            TextPart("Analyze this image and provide your expert observations.")
-        ) {
-            promptPrefix = PromptPrefix(systemPrompt)
-        }
+        // promptPrefix is not supported for image input — merge system prompt into the text part
+        val fullPrompt = "$systemPrompt\n\nAnalyze this image and provide your expert observations."
+        val request = generateContentRequest(ImagePart(imageForModel), TextPart(fullPrompt)) {}
         val result = StringBuilder()
         client.generateContentStream(request).collect { chunk ->
             result.append(chunk.candidates.firstOrNull()?.text ?: "")
