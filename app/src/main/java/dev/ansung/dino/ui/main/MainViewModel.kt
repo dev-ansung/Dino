@@ -10,6 +10,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.ExpertEntity
+import dev.ansung.dino.data.local.entities.FossilEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.util.DinoLog
@@ -25,6 +26,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = (application as DinoApplication).database
     private val expertDao = database.expertDao()
     private val taskDao = database.taskDao()
+    private val fossilDao = database.fossilDao()
     private val workManager = WorkManager.getInstance(application)
     private val TAG = "MainViewModel"
 
@@ -58,7 +60,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = TaskStatus.PENDING
             )
             val taskId = taskDao.insertTask(task)
-            DinoLog.i(TAG, "Task inserted id=$taskId, enqueuing worker")
+            // Insert placeholder so History tab populates immediately
+            fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = "⏳ Processing..."))
+            DinoLog.i(TAG, "Task inserted id=$taskId, placeholder fossil created, enqueuing worker")
             enqueueProcessing(taskId)
         }
     }

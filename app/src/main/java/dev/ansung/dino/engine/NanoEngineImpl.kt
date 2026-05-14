@@ -49,15 +49,18 @@ class NanoEngineImpl : DinoEngine {
         }
     }
 
-    override suspend fun analyze(bitmap: Bitmap, systemPrompt: String): String {
+    override suspend fun analyze(bitmap: Bitmap, systemPrompt: String, onChunk: suspend (String) -> Unit): String {
         DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}")
         val imageForModel = bitmap.copy(bitmap.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
-        // promptPrefix is not supported for image input — merge system prompt into the text part
         val fullPrompt = "$systemPrompt\n\nAnalyze this image and provide your expert observations."
         val request = generateContentRequest(ImagePart(imageForModel), TextPart(fullPrompt)) {}
         val result = StringBuilder()
         client.generateContentStream(request).collect { chunk ->
-            result.append(chunk.candidates.firstOrNull()?.text ?: "")
+            val text = chunk.candidates.firstOrNull()?.text ?: ""
+            if (text.isNotEmpty()) {
+                result.append(text)
+                onChunk(result.toString())
+            }
         }
         val response = result.toString().ifBlank { "No response generated." }
         DinoLog.i(TAG, "analyze() done — ${response.length} chars")

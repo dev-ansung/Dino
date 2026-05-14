@@ -6,7 +6,6 @@ import androidx.room.Room
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.ansung.dino.data.local.AppDatabase
-import dev.ansung.dino.data.local.entities.FossilEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
@@ -21,8 +20,7 @@ class ProcessingWorker(
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId == -1L) return Result.failure()
 
-        val db = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "dino_database")
-            .build()
+        val db = Room.databaseBuilder(applicationContext, AppDatabase::class.java, "dino_database").build()
         val taskDao = db.taskDao()
         val fossilDao = db.fossilDao()
         val expertDao = db.expertDao()
@@ -36,6 +34,12 @@ class ProcessingWorker(
             return Result.failure()
         }
 
+        // Placeholder fossil was already inserted by MainViewModel
+        val fossil = fossilDao.getFossilByTaskId(taskId) ?: run {
+            DinoLog.e(TAG, "Placeholder fossil not found for task $taskId")
+            return Result.failure()
+        }
+
         DinoLog.i(TAG, "Processing task $taskId with expert '${expert.name}'")
         taskDao.updateTaskStatus(taskId, TaskStatus.PROCESSING)
 
@@ -43,22 +47,24 @@ class ProcessingWorker(
             val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
                 val msg = "[Error] Failed to decode image at ${task.imagePath}"
                 DinoLog.e(TAG, msg)
-                fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = msg))
+                fossilDao.updateContent(fossil.id, msg)
                 taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
                 return Result.failure()
             }
 
-            val engine = NanoEngineImpl()
-            val response = engine.analyze(bitmap, expert.systemPrompt)
-
-            // Move image from cache to permanent storage so History can display it
+            // Move image to permanent storage before inference
             val permanentFile = File(applicationContext.filesDir, "fossil_${taskId}.jpg")
             File(task.imagePath).copyTo(permanentFile, overwrite = true)
             File(task.imagePath).delete()
             taskDao.updateTask(task.copy(imagePath = permanentFile.absolutePath))
             DinoLog.i(TAG, "Image moved to ${permanentFile.absolutePath}")
 
-            fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = response))
+            val engine = NanoEngineImpl()
+            val response = engine.analyze(bitmap, expert.systemPrompt) { accumulated ->
+                fossilDao.updateContent(fossil.id, accumulated)
+            }
+
+            fossilDao.updateContent(fossil.id, response)
             taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
             DinoLog.i(TAG, "Task $taskId completed")
 
@@ -66,7 +72,7 @@ class ProcessingWorker(
         } catch (e: Exception) {
             val msg = "[Error] ${e.javaClass.simpleName}: ${e.message}"
             DinoLog.e(TAG, "Task $taskId failed: ${e.message}")
-            fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = msg))
+            fossilDao.updateContent(fossil.id, msg)
             taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
             Result.failure()
         }

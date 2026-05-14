@@ -18,6 +18,9 @@ interface FossilDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFossil(fossil: FossilEntity): Long
 
+    @Query("UPDATE fossils SET responseContent = :content WHERE id = :id")
+    suspend fun updateContent(id: Long, content: String)
+
     @Delete
     suspend fun deleteFossil(fossil: FossilEntity)
 }
