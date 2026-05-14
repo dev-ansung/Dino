@@ -9,6 +9,7 @@ import dev.ansung.dino.data.local.AppDatabase
 import dev.ansung.dino.data.local.entities.FossilEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.engine.NanoEngineImpl
+import dev.ansung.dino.util.DinoLog
 import java.io.File
 
 class ProcessingWorker(
@@ -26,29 +27,36 @@ class ProcessingWorker(
         val fossilDao = db.fossilDao()
         val expertDao = db.expertDao()
 
-        val task = taskDao.getTaskById(taskId) ?: return Result.failure()
-        val expert = expertDao.getExpertById(task.expertId) ?: return Result.failure()
+        val task = taskDao.getTaskById(taskId) ?: run {
+            DinoLog.e(TAG, "Task $taskId not found")
+            return Result.failure()
+        }
+        val expert = expertDao.getExpertById(task.expertId) ?: run {
+            DinoLog.e(TAG, "Expert ${task.expertId} not found")
+            return Result.failure()
+        }
 
+        DinoLog.i(TAG, "Processing task $taskId with expert '${expert.name}'")
         taskDao.updateTaskStatus(taskId, TaskStatus.PROCESSING)
 
         return try {
-            val bitmap = BitmapFactory.decodeFile(task.imagePath)
-                ?: return run {
-                    taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
-                    Result.failure()
-                }
+            val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
+                DinoLog.e(TAG, "Failed to decode image: ${task.imagePath}")
+                taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
+                return Result.failure()
+            }
 
             val engine = NanoEngineImpl()
             val response = engine.analyze(bitmap, expert.systemPrompt)
 
             fossilDao.insertFossil(FossilEntity(taskId = taskId, responseContent = response))
             taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
+            DinoLog.i(TAG, "Task $taskId completed")
 
-            // Clean up cache image
             File(task.imagePath).delete()
-
             Result.success()
         } catch (e: Exception) {
+            DinoLog.e(TAG, "Task $taskId failed: ${e.message}")
             taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
             Result.failure()
         }
@@ -56,5 +64,6 @@ class ProcessingWorker(
 
     companion object {
         const val KEY_TASK_ID = "task_id"
+        private const val TAG = "ProcessingWorker"
     }
 }

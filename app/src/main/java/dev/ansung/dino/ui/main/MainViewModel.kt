@@ -12,6 +12,7 @@ import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.ExpertEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
+import dev.ansung.dino.util.DinoLog
 import dev.ansung.dino.worker.ProcessingWorker
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +26,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val expertDao = database.expertDao()
     private val taskDao = database.taskDao()
     private val workManager = WorkManager.getInstance(application)
+    private val TAG = "MainViewModel"
 
     val experts: StateFlow<List<ExpertEntity>> = expertDao.getAllExperts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -44,7 +46,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun captureImage(imagePath: String) {
-        val expertId = _selectedExpertId.value ?: return
+        val expertId = _selectedExpertId.value ?: run {
+            DinoLog.w(TAG, "captureImage called with no expert selected")
+            return
+        }
+        DinoLog.i(TAG, "Image captured: $imagePath — expertId=$expertId")
         viewModelScope.launch {
             val task = TaskEntity(
                 expertId = expertId,
@@ -52,6 +58,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 status = TaskStatus.PENDING
             )
             val taskId = taskDao.insertTask(task)
+            DinoLog.i(TAG, "Task inserted id=$taskId, enqueuing worker")
             enqueueProcessing(taskId)
         }
     }

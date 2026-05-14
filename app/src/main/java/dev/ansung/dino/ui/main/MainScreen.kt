@@ -11,9 +11,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -39,96 +39,83 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
     val experts by viewModel.experts.collectAsState()
     val selectedExpertId by viewModel.selectedExpertId.collectAsState()
-    val isCameraEnabled by viewModel.isCameraEnabled.collectAsState()
+
+    val expertSelected = selectedExpertId != null
 
     var hasCameraPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
 
-    val launcher = rememberLauncherForActivityResult(
+    val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-        onResult = { granted ->
-            hasCameraPermission = granted
-        }
+        onResult = { granted -> hasCameraPermission = granted }
     )
-
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            launcher.launch(Manifest.permission.CAMERA)
-        }
-    }
 
     val cameraExecutor: ExecutorService = remember { Executors.newSingleThreadExecutor() }
     val imageCapture = remember { ImageCapture.Builder().build() }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (hasCameraPermission && isCameraEnabled) {
-            CameraPreviewView(
-                modifier = Modifier.fillMaxSize(),
-                imageCapture = imageCapture
-            )
-        } else if (!hasCameraPermission) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) {
-                    Text("Grant Camera Permission")
+        when {
+            !expertSelected -> {
+                // No expert selected — show idle prompt
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Select an expert above to start",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-        } else {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Camera is disabled")
+            !hasCameraPermission -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                        Text("Grant Camera Permission")
+                    }
+                }
+            }
+            else -> {
+                CameraPreviewView(modifier = Modifier.fillMaxSize(), imageCapture = imageCapture)
             }
         }
 
-        // Overlay UI
+        // Overlay: expert carousel + shutter button
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Expert Carousel
             ExpertCarousel(
                 experts = experts,
                 selectedExpertId = selectedExpertId,
                 onExpertSelected = { viewModel.selectExpert(it) }
             )
 
-            // Bottom Controls
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 32.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Shutter Button
-                Surface(
+            // Shutter — only visible when camera is live
+            if (expertSelected && hasCameraPermission) {
+                Box(
                     modifier = Modifier
-                        .size(80.dp)
-                        .clickable(enabled = isCameraEnabled) {
+                        .fillMaxWidth()
+                        .padding(bottom = 32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Button(
+                        onClick = {
                             takePhoto(context, imageCapture, cameraExecutor) { file ->
                                 viewModel.captureImage(file.absolutePath)
                             }
                         },
-                    shape = CircleShape,
-                    color = Color.White,
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = false,
-                        borderColor = MaterialTheme.colorScheme.primary
-                    ).let { null } // Just use a simple circle for now
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(4.dp)
-                            .background(Color.White, CircleShape)
-                            .border(4.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                    )
+                        modifier = Modifier.size(72.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        border = BorderStroke(4.dp, MaterialTheme.colorScheme.primary),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {}
                 }
             }
         }
@@ -136,10 +123,7 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
 }
 
 @Composable
-fun CameraPreviewView(
-    modifier: Modifier,
-    imageCapture: ImageCapture
-) {
+fun CameraPreviewView(modifier: Modifier, imageCapture: ImageCapture) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val previewView = remember { PreviewView(context) }
@@ -151,7 +135,6 @@ fun CameraPreviewView(
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
             }
-
             try {
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(
@@ -161,15 +144,12 @@ fun CameraPreviewView(
                     imageCapture
                 )
             } catch (e: Exception) {
-                Log.e("MainScreen", "Use case binding failed", e)
+                Log.e("MainScreen", "Camera bind failed", e)
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
-    AndroidView(
-        factory = { previewView },
-        modifier = modifier
-    )
+    AndroidView(factory = { previewView }, modifier = modifier)
 }
 
 @Composable
@@ -192,7 +172,7 @@ fun ExpertCarousel(
         if (experts.isEmpty()) {
             item {
                 Text(
-                    "No Experts. Go to Settings to add one.",
+                    "No experts. Add one in Settings.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(8.dp)
@@ -208,13 +188,8 @@ private fun takePhoto(
     executor: ExecutorService,
     onImageCaptured: (File) -> Unit
 ) {
-    val photoFile = File(
-        context.cacheDir,
-        "dino_${System.currentTimeMillis()}.jpg"
-    )
-
+    val photoFile = File(context.cacheDir, "dino_${System.currentTimeMillis()}.jpg")
     val outputOptions = ImageCapture.OutputFileOptions.Builder(photoFile).build()
-
     imageCapture.takePicture(
         outputOptions,
         executor,
@@ -222,7 +197,6 @@ private fun takePhoto(
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                 onImageCaptured(photoFile)
             }
-
             override fun onError(exc: ImageCaptureException) {
                 Log.e("MainScreen", "Photo capture failed: ${exc.message}", exc)
             }

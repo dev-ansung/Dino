@@ -12,9 +12,11 @@ import com.google.mlkit.genai.prompt.TextPart
 import com.google.mlkit.genai.prompt.generateContentRequest
 import com.google.mlkit.genai.prompt.generationConfig
 import com.google.mlkit.genai.prompt.modelConfig
+import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.first
 
 class NanoEngineImpl : DinoEngine {
+    private val TAG = "NanoEngine"
 
     private val client = Generation.getClient(
         generationConfig {
@@ -26,7 +28,9 @@ class NanoEngineImpl : DinoEngine {
     )
 
     override suspend fun checkAvailability(): EngineStatus {
-        return when (client.checkStatus()) {
+        val status = client.checkStatus()
+        DinoLog.i(TAG, "checkStatus() -> $status")
+        return when (status) {
             FeatureStatus.AVAILABLE -> EngineStatus.AVAILABLE
             FeatureStatus.DOWNLOADABLE -> EngineStatus.DOWNLOADABLE
             FeatureStatus.DOWNLOADING -> EngineStatus.DOWNLOADING
@@ -35,10 +39,19 @@ class NanoEngineImpl : DinoEngine {
     }
 
     override suspend fun downloadModel() {
-        client.download().first { it is DownloadStatus.DownloadCompleted || it is DownloadStatus.DownloadFailed }
+        DinoLog.i(TAG, "Starting model download")
+        client.download().first { status ->
+            when (status) {
+                is DownloadStatus.DownloadProgress -> { DinoLog.i(TAG, "Downloading..."); false }
+                is DownloadStatus.DownloadCompleted -> { DinoLog.i(TAG, "Download complete"); true }
+                is DownloadStatus.DownloadFailed -> { DinoLog.e(TAG, "Download failed: ${status.e.message}"); true }
+                else -> false
+            }
+        }
     }
 
     override suspend fun analyze(bitmap: Bitmap, systemPrompt: String): String {
+        DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}")
         val imageForModel = bitmap.copy(bitmap.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
         val request = generateContentRequest(
             ImagePart(imageForModel),
@@ -50,6 +63,8 @@ class NanoEngineImpl : DinoEngine {
         client.generateContentStream(request).collect { chunk ->
             result.append(chunk.candidates.firstOrNull()?.text ?: "")
         }
-        return result.toString().ifBlank { "No response generated." }
+        val response = result.toString().ifBlank { "No response generated." }
+        DinoLog.i(TAG, "analyze() done — ${response.length} chars")
+        return response
     }
 }

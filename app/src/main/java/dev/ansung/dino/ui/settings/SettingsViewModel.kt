@@ -7,6 +7,7 @@ import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.ExpertEntity
 import dev.ansung.dino.engine.EngineStatus
 import dev.ansung.dino.engine.NanoEngineImpl
+import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _isDownloading = MutableStateFlow(false)
     val isDownloading: StateFlow<Boolean> = _isDownloading.asStateFlow()
+
+    val logLines: StateFlow<List<String>> = DinoLog.lines
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun clearLog() = DinoLog.clear()
 
     fun checkEngineStatus() {
         viewModelScope.launch {
