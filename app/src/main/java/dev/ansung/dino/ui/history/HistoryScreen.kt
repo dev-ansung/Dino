@@ -2,6 +2,7 @@ package dev.ansung.dino.ui.history
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,18 +12,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import dev.ansung.dino.util.saveImageToGallery
+import dev.ansung.dino.util.shareImage
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,7 +43,6 @@ fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
     val fossilItems by viewModel.fossilItems.collectAsState()
     var selectedItem by remember { mutableStateOf<FossilItem?>(null) }
 
-    // If selected item is deleted from outside, pop back
     val currentSelected = selectedItem
     if (currentSelected != null && fossilItems.none { it.fossil.id == currentSelected.fossil.id }) {
         selectedItem = null
@@ -43,10 +52,7 @@ fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
         FossilDetailScreen(
             item = selectedItem!!,
             onBack = { selectedItem = null },
-            onDelete = {
-                viewModel.deleteFossil(selectedItem!!)
-                selectedItem = null
-            }
+            onDelete = { viewModel.deleteFossil(selectedItem!!); selectedItem = null }
         )
     } else {
         FossilListScreen(
@@ -73,18 +79,13 @@ private fun FossilListScreen(
         }
         return
     }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(items, key = { it.fossil.id }) { item ->
-            FossilCard(
-                item = item,
-                onClick = { onItemClick(item) },
-                onDelete = { onDelete(item) }
-            )
+            FossilCard(item = item, onClick = { onItemClick(item) }, onDelete = { onDelete(item) })
         }
     }
 }
@@ -97,9 +98,7 @@ private fun FossilCard(item: FossilItem, onClick: () -> Unit, onDelete: () -> Un
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -109,17 +108,10 @@ private fun FossilCard(item: FossilItem, onClick: () -> Unit, onDelete: () -> Un
             verticalAlignment = Alignment.CenterVertically
         ) {
             FossilThumbnail(path = item.task?.imagePath)
-
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(dateStr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(
-                    item.fossil.responseContent,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(item.fossil.responseContent, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-
             IconButton(onClick = { showDeleteDialog = true }) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
             }
@@ -127,10 +119,7 @@ private fun FossilCard(item: FossilItem, onClick: () -> Unit, onDelete: () -> Un
     }
 
     if (showDeleteDialog) {
-        DeleteConfirmDialog(
-            onConfirm = { onDelete(); showDeleteDialog = false },
-            onDismiss = { showDeleteDialog = false }
-        )
+        DeleteConfirmDialog(onConfirm = { onDelete(); showDeleteDialog = false }, onDismiss = { showDeleteDialog = false })
     }
 }
 
@@ -142,17 +131,11 @@ private fun FossilThumbnail(path: String?) {
             model = ImageRequest.Builder(LocalContext.current).data(file).build(),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
+            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
         )
     } else {
         Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             Text("🦕", style = MaterialTheme.typography.headlineMedium)
@@ -163,64 +146,134 @@ private fun FossilThumbnail(path: String?) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FossilDetailScreen(item: FossilItem, onBack: () -> Unit, onDelete: () -> Unit) {
+    val context = LocalContext.current
     val dateStr = remember(item.fossil.timestamp) {
         SimpleDateFormat("MMMM dd, yyyy  HH:mm", Locale.getDefault()).format(Date(item.fossil.timestamp))
     }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showFullscreen by remember { mutableStateOf(false) }
+    var saveSnackbar by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val imageFile = item.task?.imagePath?.let { File(it) }?.takeIf { it.exists() }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Fossil Detail") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            },
-            actions = {
-                IconButton(onClick = { showDeleteDialog = true }) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
-                }
-            }
-        )
+    LaunchedEffect(saveSnackbar) {
+        saveSnackbar?.let {
+            snackbarHostState.showSnackbar(it)
+            saveSnackbar = null
+        }
+    }
 
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = { Text("Fossil Detail") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (imageFile != null) {
+                        IconButton(onClick = {
+                            val ok = saveImageToGallery(context, imageFile)
+                            saveSnackbar = if (ok) "Image saved to gallery" else "Failed to save image"
+                        }) {
+                            Icon(Icons.Default.Download, contentDescription = "Save to gallery")
+                        }
+                        IconButton(onClick = { shareImage(context, imageFile) }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share image")
+                        }
+                    }
+                    IconButton(onClick = { showDeleteDialog = true }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item.task?.imagePath?.let { path ->
-                if (File(path).exists()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current).data(File(path)).build(),
-                        contentDescription = "Captured image",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    )
-                }
+            if (imageFile != null) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context).data(imageFile).build(),
+                    contentDescription = "Captured image",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { showFullscreen = true }
+                )
+                Text(
+                    "Tap image to fullscreen",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
             }
 
             Text(dateStr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             Card(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    item.fossil.responseContent,
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyLarge
-                )
+                Text(item.fossil.responseContent, modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
 
+    if (showFullscreen && imageFile != null) {
+        FullscreenImageViewer(file = imageFile, onDismiss = { showFullscreen = false })
+    }
+
     if (showDeleteDialog) {
-        DeleteConfirmDialog(
-            onConfirm = { onDelete(); showDeleteDialog = false },
-            onDismiss = { showDeleteDialog = false }
-        )
+        DeleteConfirmDialog(onConfirm = { onDelete(); showDeleteDialog = false }, onDismiss = { showDeleteDialog = false })
+    }
+}
+
+@Composable
+private fun FullscreenImageViewer(file: File, onDismiss: () -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(file).build(),
+                contentDescription = "Fullscreen image",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offsetX,
+                        translationY = offsetY
+                    )
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            offsetX += pan.x * scale
+                            offsetY += pan.y * scale
+                        }
+                    }
+            )
+        }
     }
 }
 
@@ -233,8 +286,6 @@ private fun DeleteConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onConfirm) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
-        }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
