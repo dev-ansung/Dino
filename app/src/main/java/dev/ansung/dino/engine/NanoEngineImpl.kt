@@ -15,7 +15,7 @@ import com.google.mlkit.genai.prompt.modelConfig
 import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.first
 
-class NanoEngineImpl : DinoEngine {
+class NanoEngineImpl {
     private val TAG = "NanoEngine"
 
     private val client = Generation.getClient(
@@ -27,7 +27,7 @@ class NanoEngineImpl : DinoEngine {
         }
     )
 
-    override suspend fun checkAvailability(): EngineStatus {
+    suspend fun checkAvailability(): EngineStatus {
         val status = client.checkStatus()
         DinoLog.i(TAG, "checkStatus() -> $status")
         return when (status) {
@@ -38,7 +38,7 @@ class NanoEngineImpl : DinoEngine {
         }
     }
 
-    override suspend fun downloadModel() {
+    suspend fun downloadModel() {
         DinoLog.i(TAG, "Starting model download")
         client.download().first { status ->
             when (status) {
@@ -50,7 +50,7 @@ class NanoEngineImpl : DinoEngine {
         }
     }
 
-    override suspend fun analyze(
+    suspend fun analyze(
         bitmap: Bitmap,
         systemPrompt: String,
         history: List<HistoryMessage>,
