@@ -8,7 +8,6 @@ import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.FollowUpEntity
 import dev.ansung.dino.data.local.entities.FossilEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
-import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.engine.HistoryMessage
 import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
@@ -73,7 +72,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                 )
                 val existingContent = item.fossil.responseContent
                 fossilDao.updateTruncated(item.fossil.id, false)
-                taskDao.updateTaskStatus(task.id, TaskStatus.PROCESSING)
 
                 val engine = NanoEngineImpl()
                 val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
@@ -82,11 +80,9 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
 
                 fossilDao.updateContent(item.fossil.id, existingContent + result.response)
                 fossilDao.updateTruncated(item.fossil.id, result.truncated)
-                taskDao.updateTaskStatus(task.id, TaskStatus.COMPLETED)
                 DinoLog.i("HistoryVM", "Continue done, truncated=${result.truncated}")
             } catch (e: Exception) {
                 DinoLog.e("HistoryVM", "Continue failed: ${e.message}")
-                taskDao.updateTaskStatus(task.id, TaskStatus.COMPLETED)
             } finally {
                 _continuingFossilId.value = null
             }
