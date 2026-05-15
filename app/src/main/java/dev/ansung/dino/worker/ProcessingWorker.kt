@@ -1,12 +1,10 @@
 package dev.ansung.dino.worker
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.TaskStatus
-import dev.ansung.dino.engine.HistoryMessage
 import dev.ansung.dino.util.DinoLog
 import java.io.File
 
@@ -21,7 +19,6 @@ class ProcessingWorker(
 
         val app = applicationContext as DinoApplication
         val db = app.database
-        val engine = app.engine
         val taskDao = db.taskDao()
         val fossilDao = db.fossilDao()
         val expertDao = db.expertDao()
@@ -34,8 +31,6 @@ class ProcessingWorker(
             DinoLog.e(TAG, "Expert ${task.expertId} not found")
             return Result.failure()
         }
-
-        // Placeholder fossil was already inserted by MainViewModel
         val fossil = fossilDao.getFossilByTaskId(taskId) ?: run {
             DinoLog.e(TAG, "Placeholder fossil not found for task $taskId")
             return Result.failure()
@@ -52,34 +47,21 @@ class ProcessingWorker(
             taskDao.updateTask(task.copy(imagePath = permanentFile.absolutePath))
             DinoLog.i(TAG, "Image moved to ${permanentFile.absolutePath}")
 
-            val bitmap = BitmapFactory.decodeFile(permanentFile.absolutePath) ?: run {
-                val msg = "[Error] Failed to decode image at ${permanentFile.absolutePath}"
-                DinoLog.e(TAG, msg)
-                fossilDao.updateContent(fossil.id, msg)
-                taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
-                return Result.failure()
-            }
+            val pastFossils = if (expert.memoryEnabled) {
+                fossilDao.getCompletedFossilsByExpert(expert.id).filter { it.id != fossil.id }
+            } else emptyList()
 
-            // Build conversation history if memory is enabled for this expert
-            val history: List<HistoryMessage> = if (expert.memoryEnabled) {
-                val pastFossils = fossilDao.getCompletedFossilsByExpert(expert.id)
-                    .filter { it.id != fossil.id } // exclude the current placeholder
-                val limited = if (expert.memoryLimit > 0) pastFossils.takeLast(expert.memoryLimit) else pastFossils
-                DinoLog.i(TAG, "Memory: ${limited.size} past messages (limit=${expert.memoryLimit})")
-                limited.map { HistoryMessage(assistantResponse = it.responseContent) } + HistoryMessage()
-            } else {
-                listOf(HistoryMessage())
-            }
-
-            val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
-                fossilDao.updateContent(fossil.id, accumulated)
-            }
+            val result = app.inferenceRunner.runInitialAnalysis(
+                imagePath = permanentFile.absolutePath,
+                expert = expert,
+                fossil = fossil,
+                pastFossils = pastFossils
+            )
 
             fossilDao.updateContent(fossil.id, result.response)
             fossilDao.updateTruncated(fossil.id, result.truncated)
             taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
             DinoLog.i(TAG, "Task $taskId completed, truncated=${result.truncated}")
-
             Result.success()
         } catch (e: Exception) {
             val msg = "[Error] ${e.javaClass.simpleName}: ${e.message}"

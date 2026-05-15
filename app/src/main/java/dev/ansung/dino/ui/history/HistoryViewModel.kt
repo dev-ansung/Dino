@@ -1,20 +1,17 @@
 package dev.ansung.dino.ui.history
 
 import android.app.Application
-import android.graphics.BitmapFactory
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.dao.FossilWithTask
 import dev.ansung.dino.data.local.entities.FollowUpEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
-import dev.ansung.dino.engine.HistoryMessage
 import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
@@ -24,7 +21,6 @@ typealias FossilItem = FossilWithTask
 class HistoryViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as DinoApplication
     private val database = app.database
-    private val engine = app.engine
     private val fossilDao = database.fossilDao()
     private val taskDao = database.taskDao()
     private val expertDao = database.expertDao()
@@ -36,7 +32,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     private val _continuingFossilId = MutableStateFlow<Long?>(null)
     val continuingFossilId: StateFlow<Long?> = _continuingFossilId.asStateFlow()
 
-    // Per-follow-up busy tracking: followUpId being generated/continued
     private val _busyFollowUpId = MutableStateFlow<Long?>(null)
     val busyFollowUpId: StateFlow<Long?> = _busyFollowUpId.asStateFlow()
 
@@ -49,32 +44,18 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
             _continuingFossilId.value = item.fossil.id
             try {
                 val expert = expertDao.getExpertById(task.expertId) ?: run {
-                    DinoLog.e("HistoryVM", "Expert ${task.expertId} not found for continue")
+                    DinoLog.e(TAG, "Expert ${task.expertId} not found for continue")
                     return@launch
                 }
-                val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
-                    DinoLog.e("HistoryVM", "Failed to decode image for continue: ${task.imagePath}")
-                    return@launch
-                }
-                DinoLog.i("HistoryVM", "Continuing fossil ${item.fossil.id}")
-
-                // Inject prior response as history then a pending user turn to continue
-                val history = listOf(
-                    HistoryMessage(assistantResponse = item.fossil.responseContent),
-                    HistoryMessage(userTurn = "Please continue.")
-                )
-                val existingContent = item.fossil.responseContent
+                DinoLog.i(TAG, "Continuing fossil ${item.fossil.id}")
                 fossilDao.updateTruncated(item.fossil.id, false)
-
-                val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
-                    fossilDao.updateContent(item.fossil.id, existingContent + accumulated)
-                }
-
+                val existingContent = item.fossil.responseContent
+                val result = app.inferenceRunner.runContinuation(task.imagePath, expert, item.fossil)
                 fossilDao.updateContent(item.fossil.id, existingContent + result.response)
                 fossilDao.updateTruncated(item.fossil.id, result.truncated)
-                DinoLog.i("HistoryVM", "Continue done, truncated=${result.truncated}")
+                DinoLog.i(TAG, "Continue done, truncated=${result.truncated}")
             } catch (e: Exception) {
-                DinoLog.e("HistoryVM", "Continue failed: ${e.message}")
+                DinoLog.e(TAG, "Continue failed: ${e.message}")
             } finally {
                 _continuingFossilId.value = null
             }
@@ -89,7 +70,7 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                 FollowUpEntity(fossilId = item.fossil.id, question = question)
             )
             _busyFollowUpId.value = followUpId
-            runFollowUpInference(item, task, followUpId, existingFollowUps, question)
+            runFollowUpInference(task, followUpId, item, existingFollowUps, question)
         }
     }
 
@@ -99,51 +80,37 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         _busyFollowUpId.value = followUp.id
         viewModelScope.launch {
             followUpDao.updateTruncated(followUp.id, false)
-            runFollowUpInference(item, task, followUp.id, existingFollowUps, followUp.question, priorAnswer = followUp.answer)
+            runFollowUpInference(task, followUp.id, item, existingFollowUps, followUp.question, priorAnswer = followUp.answer)
         }
     }
 
     private suspend fun runFollowUpInference(
-        item: FossilItem,
         task: TaskEntity,
         followUpId: Long,
+        item: FossilItem,
         existingFollowUps: List<FollowUpEntity>,
         question: String,
         priorAnswer: String = ""
     ) {
         try {
             val expert = expertDao.getExpertById(task.expertId) ?: run {
-                DinoLog.e("HistoryVM", "Expert not found for follow-up")
+                DinoLog.e(TAG, "Expert not found for follow-up")
                 return
             }
-            val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
-                DinoLog.e("HistoryVM", "Failed to decode image for follow-up")
-                return
-            }
-
-            // Build history: original image analysis + all prior Q&A pairs + pending user turn
-            val history = mutableListOf(HistoryMessage(assistantResponse = item.fossil.responseContent))
-            existingFollowUps.filter { it.id != followUpId && it.answer.isNotEmpty() }.forEach { fu ->
-                history.add(HistoryMessage(userTurn = fu.question, assistantResponse = fu.answer))
-            }
-            if (priorAnswer.isNotEmpty()) {
-                history.add(HistoryMessage(userTurn = question, assistantResponse = priorAnswer))
-                history.add(HistoryMessage(userTurn = "Please continue."))
-            } else {
-                history.add(HistoryMessage(userTurn = question))
-            }
-
-            val existingAnswer = priorAnswer
-            val result = engine.analyze(bitmap, expert.systemPrompt, history,
-                onChunk = { accumulated ->
-                    followUpDao.updateAnswer(followUpId, existingAnswer + accumulated)
-                }
+            val result = app.inferenceRunner.runFollowUp(
+                imagePath = task.imagePath,
+                expert = expert,
+                fossil = item.fossil,
+                followUpId = followUpId,
+                question = question,
+                priorAnswer = priorAnswer,
+                existingFollowUps = existingFollowUps
             )
-            followUpDao.updateAnswer(followUpId, existingAnswer + result.response)
+            followUpDao.updateAnswer(followUpId, priorAnswer + result.response)
             followUpDao.updateTruncated(followUpId, result.truncated)
-            DinoLog.i("HistoryVM", "Follow-up $followUpId done, truncated=${result.truncated}")
+            DinoLog.i(TAG, "Follow-up $followUpId done, truncated=${result.truncated}")
         } catch (e: Exception) {
-            DinoLog.e("HistoryVM", "Follow-up failed: ${e.message}")
+            DinoLog.e(TAG, "Follow-up failed: ${e.message}")
             followUpDao.updateAnswer(followUpId, "[Error] ${e.message}")
         } finally {
             _busyFollowUpId.value = null
@@ -154,12 +121,16 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             item.task?.imagePath?.let { path ->
                 val deleted = File(path).delete()
-                DinoLog.i("HistoryVM", "Image deleted ($deleted): $path")
+                DinoLog.i(TAG, "Image deleted ($deleted): $path")
             }
             followUpDao.deleteFollowUpsForFossil(item.fossil.id)
             fossilDao.deleteFossil(item.fossil)
             item.task?.let { taskDao.deleteTask(it) }
-            DinoLog.i("HistoryVM", "Fossil ${item.fossil.id} deleted")
+            DinoLog.i(TAG, "Fossil ${item.fossil.id} deleted")
         }
+    }
+
+    companion object {
+        private const val TAG = "HistoryVM"
     }
 }

@@ -3,10 +3,15 @@ package dev.ansung.dino
 import android.app.Application
 import androidx.room.Room
 import dev.ansung.dino.data.local.AppDatabase
+import dev.ansung.dino.engine.InferenceRunner
 import dev.ansung.dino.engine.NanoEngineImpl
 
 class DinoApplication : Application() {
     val engine: NanoEngineImpl by lazy { NanoEngineImpl() }
+
+    val inferenceRunner: InferenceRunner by lazy {
+        InferenceRunner(engine, database.fossilDao(), database.followUpDao())
+    }
 
     val database: AppDatabase by lazy {
         Room.databaseBuilder(
