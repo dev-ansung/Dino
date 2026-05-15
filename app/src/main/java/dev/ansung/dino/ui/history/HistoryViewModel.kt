@@ -5,8 +5,8 @@ import android.graphics.BitmapFactory
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.ansung.dino.DinoApplication
+import dev.ansung.dino.data.local.dao.FossilWithTask
 import dev.ansung.dino.data.local.entities.FollowUpEntity
-import dev.ansung.dino.data.local.entities.FossilEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
 import dev.ansung.dino.engine.HistoryMessage
 import dev.ansung.dino.engine.NanoEngineImpl
@@ -15,15 +15,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
-data class FossilItem(
-    val fossil: FossilEntity,
-    val task: TaskEntity?
-)
+typealias FossilItem = FossilWithTask
 
 class HistoryViewModel(application: Application) : AndroidViewModel(application) {
     private val database = (application as DinoApplication).database
@@ -32,13 +29,8 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
     private val expertDao = database.expertDao()
     private val followUpDao = database.followUpDao()
 
-    val fossilItems: StateFlow<List<FossilItem>> = combine(
-        fossilDao.getAllFossils(),
-        taskDao.getAllTasks()
-    ) { fossils, tasks ->
-        val taskMap = tasks.associateBy { it.id }
-        fossils.map { FossilItem(fossil = it, task = taskMap[it.taskId]) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val fossilItems: StateFlow<List<FossilItem>> = fossilDao.getAllFossilsWithTask()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _continuingFossilId = MutableStateFlow<Long?>(null)
     val continuingFossilId: StateFlow<Long?> = _continuingFossilId.asStateFlow()

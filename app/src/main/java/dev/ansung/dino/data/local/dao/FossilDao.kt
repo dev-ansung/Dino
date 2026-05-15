@@ -2,10 +2,21 @@ package dev.ansung.dino.data.local.dao
 
 import androidx.room.*
 import dev.ansung.dino.data.local.entities.FossilEntity
+import dev.ansung.dino.data.local.entities.TaskEntity
 import kotlinx.coroutines.flow.Flow
+
+data class FossilWithTask(
+    @Embedded val fossil: FossilEntity,
+    @Relation(parentColumn = "taskId", entityColumn = "id")
+    val task: TaskEntity?
+)
 
 @Dao
 interface FossilDao {
+    @Transaction
+    @Query("SELECT * FROM fossils ORDER BY timestamp DESC")
+    fun getAllFossilsWithTask(): Flow<List<FossilWithTask>>
+
     @Query("SELECT * FROM fossils ORDER BY timestamp DESC")
     fun getAllFossils(): Flow<List<FossilEntity>>
 
