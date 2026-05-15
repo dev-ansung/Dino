@@ -9,7 +9,6 @@ import dev.ansung.dino.data.local.dao.FossilWithTask
 import dev.ansung.dino.data.local.entities.FollowUpEntity
 import dev.ansung.dino.data.local.entities.TaskEntity
 import dev.ansung.dino.engine.HistoryMessage
-import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,7 +22,9 @@ import java.io.File
 typealias FossilItem = FossilWithTask
 
 class HistoryViewModel(application: Application) : AndroidViewModel(application) {
-    private val database = (application as DinoApplication).database
+    private val app = application as DinoApplication
+    private val database = app.database
+    private val engine = app.engine
     private val fossilDao = database.fossilDao()
     private val taskDao = database.taskDao()
     private val expertDao = database.expertDao()
@@ -65,7 +66,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
                 val existingContent = item.fossil.responseContent
                 fossilDao.updateTruncated(item.fossil.id, false)
 
-                val engine = NanoEngineImpl()
                 val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
                     fossilDao.updateContent(item.fossil.id, existingContent + accumulated)
                 }
@@ -134,7 +134,6 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
             }
 
             val existingAnswer = priorAnswer
-            val engine = NanoEngineImpl()
             val result = engine.analyze(bitmap, expert.systemPrompt, history,
                 onChunk = { accumulated ->
                     followUpDao.updateAnswer(followUpId, existingAnswer + accumulated)

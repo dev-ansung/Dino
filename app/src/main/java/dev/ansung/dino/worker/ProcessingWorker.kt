@@ -7,7 +7,6 @@ import androidx.work.WorkerParameters
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.ansung.dino.engine.HistoryMessage
-import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
 import java.io.File
 
@@ -20,7 +19,9 @@ class ProcessingWorker(
         val taskId = inputData.getLong(KEY_TASK_ID, -1L)
         if (taskId == -1L) return Result.failure()
 
-        val db = (applicationContext as DinoApplication).database
+        val app = applicationContext as DinoApplication
+        val db = app.database
+        val engine = app.engine
         val taskDao = db.taskDao()
         val fossilDao = db.fossilDao()
         val expertDao = db.expertDao()
@@ -70,7 +71,6 @@ class ProcessingWorker(
                 listOf(HistoryMessage())
             }
 
-            val engine = NanoEngineImpl()
             val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
                 fossilDao.updateContent(fossil.id, accumulated)
             }

@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.ExpertEntity
 import dev.ansung.dino.engine.EngineStatus
-import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -16,9 +15,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val database = (application as DinoApplication).database
+    private val app = application as DinoApplication
+    private val database = app.database
     private val expertDao = database.expertDao()
-    private val engine = NanoEngineImpl()
+    private val engine = app.engine
 
     val experts: StateFlow<List<ExpertEntity>> = expertDao.getAllExperts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
