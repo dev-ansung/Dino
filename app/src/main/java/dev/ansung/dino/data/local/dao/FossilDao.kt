@@ -15,6 +15,15 @@ interface FossilDao {
     @Query("SELECT * FROM fossils WHERE taskId = :taskId")
     suspend fun getFossilByTaskId(taskId: Long): FossilEntity?
 
+    // Returns completed fossils for a given expert, oldest-first, optionally limited to last n
+    @Query("""
+        SELECT f.* FROM fossils f
+        INNER JOIN tasks t ON f.taskId = t.id
+        WHERE t.expertId = :expertId AND t.status = 'COMPLETED'
+        ORDER BY f.timestamp ASC
+    """)
+    suspend fun getCompletedFossilsByExpert(expertId: Long): List<FossilEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFossil(fossil: FossilEntity): Long
 

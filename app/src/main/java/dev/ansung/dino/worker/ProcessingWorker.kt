@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.ansung.dino.DinoApplication
 import dev.ansung.dino.data.local.entities.TaskStatus
+import dev.ansung.dino.engine.HistoryMessage
 import dev.ansung.dino.engine.NanoEngineImpl
 import dev.ansung.dino.util.DinoLog
 import java.io.File
@@ -58,8 +59,19 @@ class ProcessingWorker(
             taskDao.updateTask(task.copy(imagePath = permanentFile.absolutePath))
             DinoLog.i(TAG, "Image moved to ${permanentFile.absolutePath}")
 
+            // Build conversation history if memory is enabled for this expert
+            val history: List<HistoryMessage> = if (expert.memoryEnabled) {
+                val pastFossils = fossilDao.getCompletedFossilsByExpert(expert.id)
+                    .filter { it.id != fossil.id } // exclude the current placeholder
+                val limited = if (expert.memoryLimit > 0) pastFossils.takeLast(expert.memoryLimit) else pastFossils
+                DinoLog.i(TAG, "Memory: ${limited.size} past messages (limit=${expert.memoryLimit})")
+                limited.map { HistoryMessage(it.responseContent) }
+            } else {
+                emptyList()
+            }
+
             val engine = NanoEngineImpl()
-            val response = engine.analyze(bitmap, expert.systemPrompt) { accumulated ->
+            val response = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
                 fossilDao.updateContent(fossil.id, accumulated)
             }
 

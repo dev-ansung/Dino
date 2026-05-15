@@ -49,11 +49,32 @@ class NanoEngineImpl : DinoEngine {
         }
     }
 
-    override suspend fun analyze(bitmap: Bitmap, systemPrompt: String, onChunk: suspend (String) -> Unit): String {
-        DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}")
+    override suspend fun analyze(
+        bitmap: Bitmap,
+        systemPrompt: String,
+        history: List<HistoryMessage>,
+        onChunk: suspend (String) -> Unit
+    ): String {
+        DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}, history=${history.size} messages")
         val imageForModel = bitmap.copy(bitmap.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
-        val fullPrompt = "$systemPrompt\n\nAnalyze this image and provide your expert observations."
-        val request = generateContentRequest(ImagePart(imageForModel), TextPart(fullPrompt)) {}
+
+        // Build the full prompt: system prompt + conversation history + current turn
+        val promptBuilder = StringBuilder()
+        promptBuilder.appendLine(systemPrompt)
+        if (history.isNotEmpty()) {
+            promptBuilder.appendLine()
+            promptBuilder.appendLine("--- Conversation history ---")
+            history.forEachIndexed { i, msg ->
+                promptBuilder.appendLine("Turn ${i + 1}:")
+                promptBuilder.appendLine("User: [image]")
+                promptBuilder.appendLine("Assistant: ${msg.assistantResponse}")
+            }
+            promptBuilder.appendLine("--- End of history ---")
+            promptBuilder.appendLine()
+        }
+        promptBuilder.append("Analyze this image and provide your expert observations.")
+
+        val request = generateContentRequest(ImagePart(imageForModel), TextPart(promptBuilder.toString())) {}
         val result = StringBuilder()
         client.generateContentStream(request).collect { chunk ->
             val text = chunk.candidates.firstOrNull()?.text ?: ""

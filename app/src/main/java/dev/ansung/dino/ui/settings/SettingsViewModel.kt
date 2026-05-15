@@ -49,10 +49,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun addExpert(name: String, systemPrompt: String) {
+    fun addExpert(name: String, systemPrompt: String, memoryEnabled: Boolean = false, memoryLimit: Int = 0) {
         if (name.isBlank() || systemPrompt.isBlank()) return
         viewModelScope.launch {
-            expertDao.insertExpert(ExpertEntity(name = name, systemPrompt = systemPrompt, iconResId = 0))
+            expertDao.insertExpert(ExpertEntity(name = name, systemPrompt = systemPrompt, iconResId = 0, memoryEnabled = memoryEnabled, memoryLimit = memoryLimit))
         }
     }
 

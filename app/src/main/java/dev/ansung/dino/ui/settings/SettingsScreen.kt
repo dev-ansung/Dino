@@ -2,6 +2,8 @@ package dev.ansung.dino.ui.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -86,8 +88,8 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel()) {
         ExpertDialog(
             title = "Add Expert",
             onDismiss = { showAddDialog = false },
-            onConfirm = { name, prompt ->
-                viewModel.addExpert(name, prompt)
+            onConfirm = { name, prompt, memoryEnabled, memoryLimit ->
+                viewModel.addExpert(name, prompt, memoryEnabled, memoryLimit)
                 showAddDialog = false
             }
         )
@@ -98,9 +100,11 @@ fun SettingsScreen(viewModel: SettingsViewModel = viewModel()) {
             title = "Edit Expert",
             initialName = expert.name,
             initialPrompt = expert.systemPrompt,
+            initialMemoryEnabled = expert.memoryEnabled,
+            initialMemoryLimit = expert.memoryLimit,
             onDismiss = { editingExpert = null },
-            onConfirm = { name, prompt ->
-                viewModel.updateExpert(expert.copy(name = name, systemPrompt = prompt))
+            onConfirm = { name, prompt, memoryEnabled, memoryLimit ->
+                viewModel.updateExpert(expert.copy(name = name, systemPrompt = prompt, memoryEnabled = memoryEnabled, memoryLimit = memoryLimit))
                 editingExpert = null
             }
         )
@@ -179,6 +183,14 @@ private fun ExpertCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2
             )
+            if (expert.memoryEnabled) {
+                val limitLabel = if (expert.memoryLimit > 0) "last ${expert.memoryLimit}" else "all"
+                Text(
+                    "Memory on ($limitLabel messages)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
     }
 
@@ -261,11 +273,15 @@ private fun ExpertDialog(
     title: String,
     initialName: String = "",
     initialPrompt: String = "",
+    initialMemoryEnabled: Boolean = false,
+    initialMemoryLimit: Int = 0,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, prompt: String) -> Unit
+    onConfirm: (name: String, prompt: String, memoryEnabled: Boolean, memoryLimit: Int) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
     var prompt by remember { mutableStateOf(initialPrompt) }
+    var memoryEnabled by remember { mutableStateOf(initialMemoryEnabled) }
+    var memoryLimitText by remember { mutableStateOf(if (initialMemoryLimit > 0) initialMemoryLimit.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -287,10 +303,45 @@ private fun ExpertDialog(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Memory", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Include past responses as context",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = memoryEnabled, onCheckedChange = { memoryEnabled = it })
+                }
+
+                if (memoryEnabled) {
+                    OutlinedTextField(
+                        value = memoryLimitText,
+                        onValueChange = { memoryLimitText = it.filter { c -> c.isDigit() } },
+                        label = { Text("Last N messages (0 = all)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(name.trim(), prompt.trim()) }, enabled = name.isNotBlank() && prompt.isNotBlank()) {
+            Button(
+                onClick = {
+                    val limit = memoryLimitText.toIntOrNull() ?: 0
+                    onConfirm(name.trim(), prompt.trim(), memoryEnabled, limit)
+                },
+                enabled = name.isNotBlank() && prompt.isNotBlank()
+            ) {
                 Text("Save")
             }
         },

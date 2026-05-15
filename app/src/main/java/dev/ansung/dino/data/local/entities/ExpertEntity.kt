@@ -8,5 +8,7 @@ data class ExpertEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val systemPrompt: String,
-    val iconResId: Int
+    val iconResId: Int,
+    val memoryEnabled: Boolean = false,
+    val memoryLimit: Int = 0  // 0 = infinite
 )

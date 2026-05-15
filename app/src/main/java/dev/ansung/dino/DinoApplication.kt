@@ -10,6 +10,6 @@ class DinoApplication : Application() {
             this,
             AppDatabase::class.java,
             "dino_database"
-        ).build()
+        ).addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3).build()
     }
 }
