@@ -16,7 +16,7 @@ import dev.ansung.dino.data.local.entities.TaskEntity
 
 @Database(
     entities = [ExpertEntity::class, TaskEntity::class, FossilEntity::class, FollowUpEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -62,6 +62,24 @@ abstract class AppDatabase : RoomDatabase() {
                         timestamp INTEGER NOT NULL
                     )
                 """.trimIndent())
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Recreate experts table without iconResId
+                db.execSQL("""
+                    CREATE TABLE experts_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        systemPrompt TEXT NOT NULL,
+                        memoryEnabled INTEGER NOT NULL DEFAULT 0,
+                        memoryLimit INTEGER NOT NULL DEFAULT 0
+                    )
+                """.trimIndent())
+                db.execSQL("INSERT INTO experts_new (id, name, systemPrompt, memoryEnabled, memoryLimit) SELECT id, name, systemPrompt, memoryEnabled, memoryLimit FROM experts")
+                db.execSQL("DROP TABLE experts")
+                db.execSQL("ALTER TABLE experts_new RENAME TO experts")
             }
         }
     }
