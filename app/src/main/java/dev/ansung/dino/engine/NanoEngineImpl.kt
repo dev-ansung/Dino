@@ -3,6 +3,7 @@ package dev.ansung.dino.engine
 import android.graphics.Bitmap
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.prompt.Candidate
 import com.google.mlkit.genai.prompt.Generation
 import com.google.mlkit.genai.prompt.ImagePart
 import com.google.mlkit.genai.prompt.ModelPreference
@@ -54,37 +55,52 @@ class NanoEngineImpl : DinoEngine {
         systemPrompt: String,
         history: List<HistoryMessage>,
         onChunk: suspend (String) -> Unit
-    ): String {
+    ): AnalyzeResult {
         DinoLog.i(TAG, "analyze() start — bitmap ${bitmap.width}x${bitmap.height}, history=${history.size} messages")
         val imageForModel = bitmap.copy(bitmap.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
 
-        // Build the full prompt: system prompt + conversation history + current turn
         val promptBuilder = StringBuilder()
         promptBuilder.appendLine(systemPrompt)
-        if (history.isNotEmpty()) {
-            promptBuilder.appendLine()
-            promptBuilder.appendLine("--- Conversation history ---")
-            history.forEachIndexed { i, msg ->
-                promptBuilder.appendLine("Turn ${i + 1}:")
-                promptBuilder.appendLine("User: [image]")
+        promptBuilder.appendLine()
+        history.forEach { msg ->
+            promptBuilder.appendLine("User: ${msg.userTurn}")
+            if (msg.assistantResponse != null) {
                 promptBuilder.appendLine("Assistant: ${msg.assistantResponse}")
             }
-            promptBuilder.appendLine("--- End of history ---")
-            promptBuilder.appendLine()
         }
-        promptBuilder.append("Analyze this image and provide your expert observations.")
 
-        val request = generateContentRequest(ImagePart(imageForModel), TextPart(promptBuilder.toString())) {}
+        val promptText = promptBuilder.toString()
+        DinoLog.d(TAG, "=== LLM REQUEST ===\n$promptText\n==================")
+
+        try {
+            // Use a separate bitmap copy for countTokens — the SDK recycles the bitmap after use
+            val countBitmap = imageForModel.copy(imageForModel.config ?: android.graphics.Bitmap.Config.ARGB_8888, false)
+            val countRequest = generateContentRequest(ImagePart(countBitmap), TextPart(promptText)) {}
+            val tokenCount = client.countTokens(countRequest)
+            DinoLog.i(TAG, "Input tokens: ${tokenCount.totalTokens}")
+        } catch (e: Exception) {
+            DinoLog.w(TAG, "countTokens failed: ${e.message}")
+        }
+
+        val request = generateContentRequest(ImagePart(imageForModel), TextPart(promptText)) {}
         val result = StringBuilder()
+        var truncated = false
         client.generateContentStream(request).collect { chunk ->
-            val text = chunk.candidates.firstOrNull()?.text ?: ""
+            val candidate = chunk.candidates.firstOrNull() ?: return@collect
+            val text = candidate.text
             if (text.isNotEmpty()) {
                 result.append(text)
                 onChunk(result.toString())
             }
+            if (candidate.finishReason == Candidate.FinishReason.MAX_TOKENS) {
+                truncated = true
+                DinoLog.i(TAG, "analyze() hit MAX_TOKENS — response truncated")
+            }
         }
         val response = result.toString().ifBlank { "No response generated." }
-        DinoLog.i(TAG, "analyze() done — ${response.length} chars")
-        return response
+        // Approximate output token count: ~4 chars per token
+        val outputTokenEst = response.length / 4
+        DinoLog.i(TAG, "analyze() done — output ~$outputTokenEst tokens (${response.length} chars), truncated=$truncated")
+        return AnalyzeResult(response, truncated)
     }
 }

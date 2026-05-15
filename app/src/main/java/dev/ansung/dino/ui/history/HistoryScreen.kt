@@ -28,8 +28,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.ui.text.input.ImeAction
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import dev.ansung.dino.data.local.entities.FollowUpEntity
 import dev.ansung.dino.data.local.entities.TaskStatus
 import dev.jeziellago.compose.markdowntext.MarkdownText
 import coil3.request.ImageRequest
@@ -43,6 +49,8 @@ import java.util.Locale
 @Composable
 fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
     val fossilItems by viewModel.fossilItems.collectAsState()
+    val continuingFossilId by viewModel.continuingFossilId.collectAsStateWithLifecycle()
+    val busyFollowUpId by viewModel.busyFollowUpId.collectAsStateWithLifecycle()
     var selectedFossilId by remember { mutableStateOf<Long?>(null) }
 
     // Always derive the live item from the current flow state so streaming updates are reflected
@@ -54,10 +62,19 @@ fun HistoryScreen(viewModel: HistoryViewModel = viewModel()) {
     }
 
     if (selectedItem != null) {
+        val followUps by viewModel.followUpsForFossil(selectedItem.fossil.id)
+            .collectAsStateWithLifecycle(emptyList())
+
         FossilDetailScreen(
             item = selectedItem,
+            followUps = followUps,
+            isContinuing = continuingFossilId == selectedItem.fossil.id,
+            busyFollowUpId = busyFollowUpId,
             onBack = { selectedFossilId = null },
-            onDelete = { viewModel.deleteFossil(selectedItem); selectedFossilId = null }
+            onDelete = { viewModel.deleteFossil(selectedItem); selectedFossilId = null },
+            onContinue = { viewModel.continueResponse(selectedItem) },
+            onAskFollowUp = { question -> viewModel.askFollowUp(selectedItem, question, followUps) },
+            onContinueFollowUp = { fu -> viewModel.continueFollowUp(selectedItem, fu, followUps) }
         )
     } else {
         FossilListScreen(
@@ -156,7 +173,17 @@ private fun FossilThumbnail(path: String?) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FossilDetailScreen(item: FossilItem, onBack: () -> Unit, onDelete: () -> Unit) {
+private fun FossilDetailScreen(
+    item: FossilItem,
+    followUps: List<FollowUpEntity>,
+    isContinuing: Boolean,
+    busyFollowUpId: Long?,
+    onBack: () -> Unit,
+    onDelete: () -> Unit,
+    onContinue: () -> Unit,
+    onAskFollowUp: (String) -> Unit,
+    onContinueFollowUp: (FollowUpEntity) -> Unit
+) {
     val context = LocalContext.current
     val dateStr = remember(item.fossil.timestamp) {
         SimpleDateFormat("MMMM dd, yyyy  HH:mm", Locale.getDefault()).format(Date(item.fossil.timestamp))
@@ -247,6 +274,46 @@ private fun FossilDetailScreen(item: FossilItem, onBack: () -> Unit, onDelete: (
                     )
                 }
             }
+
+            if (isComplete && (item.fossil.truncated || isContinuing)) {
+                Button(
+                    onClick = onContinue,
+                    enabled = !isContinuing,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    if (isContinuing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Continuing...")
+                    } else {
+                        Text("Continue")
+                    }
+                }
+            }
+
+            if (followUps.isNotEmpty()) {
+                HorizontalDivider()
+            }
+
+            followUps.forEach { fu ->
+                FollowUpCard(
+                    followUp = fu,
+                    isBusy = busyFollowUpId == fu.id,
+                    onContinue = { onContinueFollowUp(fu) },
+                    busyFollowUpId = busyFollowUpId
+                )
+            }
+
+            if (isComplete) {
+                FollowUpInputRow(
+                    busy = busyFollowUpId != null || isContinuing,
+                    onSend = onAskFollowUp
+                )
+            }
         }
     }
 
@@ -256,6 +323,93 @@ private fun FossilDetailScreen(item: FossilItem, onBack: () -> Unit, onDelete: (
 
     if (showDeleteDialog) {
         DeleteConfirmDialog(onConfirm = { onDelete(); showDeleteDialog = false }, onDismiss = { showDeleteDialog = false })
+    }
+}
+
+@Composable
+private fun FollowUpCard(
+    followUp: FollowUpEntity,
+    isBusy: Boolean,
+    busyFollowUpId: Long?,
+    onContinue: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Question bubble
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Surface(
+                shape = RoundedCornerShape(12.dp, 4.dp, 12.dp, 12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.widthIn(max = 280.dp)
+            ) {
+                Text(
+                    followUp.question,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+        // Answer bubble
+        if (followUp.answer.isNotEmpty() || isBusy) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp, 12.dp, 12.dp, 12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.widthIn(max = 300.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (followUp.answer.isNotEmpty()) {
+                            MarkdownText(markdown = followUp.answer)
+                        }
+                        if (isBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                        if (!isBusy && followUp.truncated && busyFollowUpId == null) {
+                            TextButton(onClick = onContinue, contentPadding = PaddingValues(0.dp)) {
+                                Text("Continue", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowUpInputRow(busy: Boolean, onSend: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+
+    fun submit() {
+        val q = text.trim()
+        if (q.isNotEmpty() && !busy) {
+            onSend(q)
+            text = ""
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Ask a follow-up question...") },
+            enabled = !busy,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { submit() })
+        )
+        IconButton(onClick = { submit() }, enabled = text.isNotBlank() && !busy) {
+            if (busy) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Default.Send, contentDescription = "Send")
+            }
+        }
     }
 }
 

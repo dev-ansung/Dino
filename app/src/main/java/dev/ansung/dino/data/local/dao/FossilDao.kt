@@ -30,6 +30,9 @@ interface FossilDao {
     @Query("UPDATE fossils SET responseContent = :content WHERE id = :id")
     suspend fun updateContent(id: Long, content: String)
 
+    @Query("UPDATE fossils SET truncated = :truncated WHERE id = :id")
+    suspend fun updateTruncated(id: Long, truncated: Boolean)
+
     @Delete
     suspend fun deleteFossil(fossil: FossilEntity)
 }

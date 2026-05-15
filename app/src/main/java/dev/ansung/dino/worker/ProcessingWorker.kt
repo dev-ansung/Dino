@@ -44,20 +44,20 @@ class ProcessingWorker(
         taskDao.updateTaskStatus(taskId, TaskStatus.PROCESSING)
 
         return try {
-            val bitmap = BitmapFactory.decodeFile(task.imagePath) ?: run {
-                val msg = "[Error] Failed to decode image at ${task.imagePath}"
-                DinoLog.e(TAG, msg)
-                fossilDao.updateContent(fossil.id, msg)
-                taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
-                return Result.failure()
-            }
-
-            // Move image to permanent storage before inference
+            // Move image to permanent storage first, then decode from the stable path
             val permanentFile = File(applicationContext.filesDir, "fossil_${taskId}.jpg")
             File(task.imagePath).copyTo(permanentFile, overwrite = true)
             File(task.imagePath).delete()
             taskDao.updateTask(task.copy(imagePath = permanentFile.absolutePath))
             DinoLog.i(TAG, "Image moved to ${permanentFile.absolutePath}")
+
+            val bitmap = BitmapFactory.decodeFile(permanentFile.absolutePath) ?: run {
+                val msg = "[Error] Failed to decode image at ${permanentFile.absolutePath}"
+                DinoLog.e(TAG, msg)
+                fossilDao.updateContent(fossil.id, msg)
+                taskDao.updateTaskStatus(taskId, TaskStatus.FAILED)
+                return Result.failure()
+            }
 
             // Build conversation history if memory is enabled for this expert
             val history: List<HistoryMessage> = if (expert.memoryEnabled) {
@@ -65,19 +65,20 @@ class ProcessingWorker(
                     .filter { it.id != fossil.id } // exclude the current placeholder
                 val limited = if (expert.memoryLimit > 0) pastFossils.takeLast(expert.memoryLimit) else pastFossils
                 DinoLog.i(TAG, "Memory: ${limited.size} past messages (limit=${expert.memoryLimit})")
-                limited.map { HistoryMessage(it.responseContent) }
+                limited.map { HistoryMessage(assistantResponse = it.responseContent) } + HistoryMessage()
             } else {
-                emptyList()
+                listOf(HistoryMessage())
             }
 
             val engine = NanoEngineImpl()
-            val response = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
+            val result = engine.analyze(bitmap, expert.systemPrompt, history) { accumulated ->
                 fossilDao.updateContent(fossil.id, accumulated)
             }
 
-            fossilDao.updateContent(fossil.id, response)
+            fossilDao.updateContent(fossil.id, result.response)
+            fossilDao.updateTruncated(fossil.id, result.truncated)
             taskDao.updateTaskStatus(taskId, TaskStatus.COMPLETED)
-            DinoLog.i(TAG, "Task $taskId completed")
+            DinoLog.i(TAG, "Task $taskId completed, truncated=${result.truncated}")
 
             Result.success()
         } catch (e: Exception) {

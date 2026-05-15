@@ -8,5 +8,6 @@ data class FossilEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val taskId: Long,
     val responseContent: String,
+    val truncated: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
 )
